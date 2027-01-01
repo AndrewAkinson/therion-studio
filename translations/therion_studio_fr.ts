@@ -2585,6 +2585,11 @@ Les fichiers attendus sont `docs/USER_MANUAL.&lt;language&gt;.md` ou `docs/USER_
         <translation>Scrap non résolu : %1</translation>
     </message>
     <message>
+        <location filename="../src/app/MainWindowStructureBrowser.cpp" line="252"/>
+        <source>Unresolved map item: %1</source>
+        <translation>Élément de map non résolu : %1</translation>
+    </message>
+    <message>
         <location filename="../src/app/MainWindowStructureBrowser.cpp" line="250"/>
         <source>Mixed map/scrap content near: %1</source>
         <translation>Contenu mixte map/scrap à proximité de : %1</translation>
@@ -2910,6 +2915,16 @@ Lignes de points : %1</translation>
         <translation>Référence de scrap de dessin inconnue</translation>
     </message>
     <message>
+        <location filename="../src/app/ProjectValidationScanner.cpp" line="185"/>
+        <source>Unknown map item</source>
+        <translation>Élément de map inconnu</translation>
+    </message>
+    <message>
+        <location filename="../src/app/ProjectValidationScanner.cpp" line="186"/>
+        <source>Map item `%1` does not exist. No scrap, map, or survey of that name was found in the project index.</source>
+        <translation>L’élément de map `%1` n’existe pas. Aucun scrap, map ou topographie de ce nom n’a été trouvé dans l’index du projet.</translation>
+    </message>
+    <message>
         <location filename="../src/app/ProjectValidationScanner.cpp" line="174"/>
         <source>Map references scrap `%1`, but no matching scrap was found in the project index.</source>
         <translation>La map référence le scrap `%1`, mais aucun scrap correspondant n&apos;a été trouvé dans l&apos;index du projet.</translation>
@@ -2951,8 +2966,153 @@ Lignes de points : %1</translation>
     </message>
     <message>
         <location filename="../src/app/ProjectValidationScanner.cpp" line="201"/>
-        <source>Map composition mixes child map and scrap references; `%1` changes the content kind.</source>
-        <translation>La composition de la map mélange des références de map de niveau(x) inférieur(s) et de scrap ; `%1` change le type de contenu.</translation>
+        <source>Map mixes scraps with maps or surveys at `%1`. Therion needs every item of a map to be a scrap, or every item to be a map or survey.</source>
+        <translation>La map mélange des scraps avec des maps ou des topographies à `%1`. Therion exige que tous les éléments d’une map soient des scraps, ou tous des maps ou des topographies.</translation>
+    </message>
+    <message>
+        <location filename="../src/app/ProjectValidationScanner.cpp" line="191"/>
+        <source>Invalid map object</source>
+        <translation>Objet de map non valide</translation>
+    </message>
+    <message>
+        <location filename="../src/app/ProjectValidationScanner.cpp" line="192"/>
+        <source>Map item `%1` is a point, line, or area. A map can only list scraps, maps, or surveys.</source>
+        <translation>L’élément de map `%1` est un point, une ligne ou une aire. Une map ne peut lister que des scraps, des maps ou des topographies.</translation>
+    </message>
+    <message>
+        <location filename="../src/app/ProjectValidationScanner.cpp" line="197"/>
+        <source>Invalid map item</source>
+        <translation>Élément de map non valide</translation>
+    </message>
+    <message>
+        <location filename="../src/app/ProjectValidationScanner.cpp" line="198"/>
+        <source>A map item is a name, optionally followed by a shift in brackets and `above`, `below`, or `none`.</source>
+        <translation>Un élément de map est un nom, éventuellement suivi d’un décalage entre crochets et de `above`, `below` ou `none`.</translation>
+    </message>
+    <message>
+        <location filename="../src/app/ProjectValidationScanner.cpp" line="202"/>
+        <source>Invalid map shift</source>
+        <translation>Décalage de map non valide</translation>
+    </message>
+    <message>
+        <location filename="../src/app/ProjectValidationScanner.cpp" line="203"/>
+        <source>The map item shift `%1` needs two numbers and optional units, for example `[10 20 m]`.</source>
+        <translation>Le décalage d’élément de map `%1` doit comporter deux nombres et éventuellement une unité, par exemple `[10 20 m]`.</translation>
+    </message>
+    <message>
+        <location filename="../src/app/ProjectValidationScanner.cpp" line="208"/>
+        <source>Unsupported preview type</source>
+        <translation>Type d’aperçu non pris en charge</translation>
+    </message>
+    <message>
+        <location filename="../src/app/ProjectValidationScanner.cpp" line="209"/>
+        <source>`%1` is not a preview type Therion accepts here. Use `above` or `below`, or `none` after a map item shift.</source>
+        <translation>`%1` n’est pas un type d’aperçu accepté ici par Therion. Utilisez `above` ou `below`, ou `none` après un décalage d’élément de map.</translation>
+    </message>
+    <message>
+        <location filename="../src/app/ProjectValidationScanner.cpp" line="214"/>
+        <source>Empty map</source>
+        <translation>Map vide</translation>
+    </message>
+    <message>
+        <location filename="../src/app/ProjectValidationScanner.cpp" line="215"/>
+        <source>Map `%1` lists no scraps, maps, or surveys, which Therion does not allow.</source>
+        <translation>La map `%1` ne liste aucun scrap, aucune map ni aucune topographie, ce que Therion n’autorise pas.</translation>
+    </message>
+    <message>
+        <location filename="../src/app/ProjectValidationScanner.cpp" line="220"/>
+        <source>Map with only previews</source>
+        <translation>Map ne contenant que des aperçus</translation>
+    </message>
+    <message>
+        <location filename="../src/app/ProjectValidationScanner.cpp" line="221"/>
+        <source>Map `%1` lists only previews. Therion needs at least one scrap, map, or survey.</source>
+        <translation>La map `%1` ne liste que des aperçus. Therion a besoin d’au moins un scrap, une map ou une topographie.</translation>
+    </message>
+    <message>
+        <location filename="../src/app/ProjectValidationScanner.cpp" line="226"/>
+        <source>Invalid map survey</source>
+        <translation>Topographie de map non valide</translation>
+    </message>
+    <message>
+        <location filename="../src/app/ProjectValidationScanner.cpp" line="232"/>
+        <source>Recursive map reference</source>
+        <translation>Référence de map récursive</translation>
+    </message>
+    <message>
+        <location filename="../src/app/ProjectValidationScanner.cpp" line="233"/>
+        <source>Map `%1` contains, directly or through its own maps, the map that lists it.</source>
+        <translation>La map `%1` contient, directement ou par ses propres maps, la map qui la liste.</translation>
+    </message>
+    <message>
+        <location filename="../src/app/ProjectValidationScanner.cpp" line="238"/>
+        <source>Incompatible scrap projection</source>
+        <translation>Projection de scrap incompatible</translation>
+    </message>
+    <message>
+        <location filename="../src/app/ProjectValidationScanner.cpp" line="239"/>
+        <source>Scrap `%1` has a different projection from the first item of this map, or from the map's `-projection`.</source>
+        <translation>Le scrap `%1` a une projection différente du premier élément de cette map, ou de l’option `-projection` de la map.</translation>
+    </message>
+    <message>
+        <location filename="../src/app/ProjectValidationScanner.cpp" line="244"/>
+        <source>Incompatible map projection</source>
+        <translation>Projection de map incompatible</translation>
+    </message>
+    <message>
+        <location filename="../src/app/ProjectValidationScanner.cpp" line="245"/>
+        <source>Map `%1` has a different projection from the first item of this map, or from the map's `-projection`.</source>
+        <translation>La map `%1` a une projection différente du premier élément de cette map, ou de l’option `-projection` de la map.</translation>
+    </message>
+    <message>
+        <location filename="../src/app/ProjectValidationScanner.cpp" line="250"/>
+        <source>Shifted scrap</source>
+        <translation>Scrap décalé</translation>
+    </message>
+    <message>
+        <location filename="../src/app/ProjectValidationScanner.cpp" line="251"/>
+        <source>Scrap `%1` is shifted, which Therion allows only for maps and for the first scrap of a map.</source>
+        <translation>Le scrap `%1` est décalé, ce que Therion n’autorise que pour les maps et pour le premier scrap d’une map.</translation>
+    </message>
+    <message>
+        <location filename="../src/app/ProjectValidationScanner.cpp" line="256"/>
+        <source>No projection for survey</source>
+        <translation>Aucune projection pour la topographie</translation>
+    </message>
+    <message>
+        <location filename="../src/app/ProjectValidationScanner.cpp" line="257"/>
+        <source>Survey `%1` is the first item of a map without `-projection`. Give the map a projection to draw the survey's centreline in.</source>
+        <translation>La topographie `%1` est le premier élément d’une map sans `-projection`. Donnez à la map une projection dans laquelle dessiner la polygonale de la topographie.</translation>
+    </message>
+    <message>
+        <location filename="../src/app/ProjectValidationScanner.cpp" line="262"/>
+        <source>Unsupported projection for survey</source>
+        <translation>Projection non prise en charge pour la topographie</translation>
+    </message>
+    <message>
+        <location filename="../src/app/ProjectValidationScanner.cpp" line="263"/>
+        <source>Survey `%1` cannot be drawn in this map's projection. A survey needs plan, extended, or elevation.</source>
+        <translation>La topographie `%1` ne peut pas être dessinée dans la projection de cette map. Une topographie demande plan, extended ou elevation.</translation>
+    </message>
+    <message>
+        <location filename="../src/app/ProjectValidationScanner.cpp" line="268"/>
+        <source>Preview is not a map</source>
+        <translation>L’aperçu n’est pas une map</translation>
+    </message>
+    <message>
+        <location filename="../src/app/ProjectValidationScanner.cpp" line="269"/>
+        <source>Preview `%1` is not a map. A preview must name a map.</source>
+        <translation>L’aperçu `%1` n’est pas une map. Un aperçu doit désigner une map.</translation>
+    </message>
+    <message>
+        <location filename="../src/app/ProjectValidationScanner.cpp" line="227"/>
+        <source>`-survey %1` does not name a survey.</source>
+        <translation>`-survey %1` ne désigne pas une topographie.</translation>
+    </message>
+    <message>
+        <location filename="../src/app/MainWindowStructureBrowser.cpp" line="261"/>
+        <source>Invalid map object: %1</source>
+        <translation>Objet de map non valide : %1</translation>
     </message>
     <message>
         <location filename="../src/app/ProjectValidationScanner.cpp" line="206"/>

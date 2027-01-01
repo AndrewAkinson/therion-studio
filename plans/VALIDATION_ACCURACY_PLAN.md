@@ -2,7 +2,7 @@
 
 Date: 2026-10-15
 
-Status: V1a, V1b, V2a, V2b, V3, V4, V4b, V5, V5b, V6, and V6b done. Updated 2026-10-21 with GitHub issues #49 and #50, help linking, bracketed
+Status: V1a, V1b, V2a, V2b, V3, V4, V4b, V5, V5b, V6, and V6b done; V6c and V6d done (2026-10-23). Updated 2026-10-21 with GitHub issues #49 and #50, help linking, bracketed
 values, Therion's line splitting (`thsplit_args`) first in two parts (V1a, V1b), code blocks as a potential slice,
 and slices renumbered.
 
@@ -411,6 +411,98 @@ the same projection in one file, mostly neighbouring scraps where they join (for
 Answered (2026-10-22): warning for the different-place repeat (Therion compiles it, so not an error under V5); same
 file only; no scrap naming convention, as names do not reliably say which scraps are neighbours.
 
+## V6c - Map Items That Do Not Exist
+
+Goal: report every name in a `map` that is not a scrap, map, or survey, as Therion does.
+
+Done (2026-10-23), in `scanMapReferences` (`ProjectStructureIndex.cpp`). Found on a real project: a map listed a
+scrap that its drawing did not define, Therion stopped with `object does not exist`, and project validation said
+nothing.
+
+Therion looks every map item up as an object (`thdb2d::process_map_references` in `src/therion-core/thdb2d.cxx`)
+and stops with `object does not exist` when nothing of that name exists, whatever the name looks like. Therion
+Studio resolved maps and scraps, and for a name it could not resolve guessed what it was meant to be from its
+ending, `.m` for a map and `.s` for a scrap. Any other name was skipped, so only projects using that naming scheme
+got the error.
+
+- Every map item that is not a map, scrap, or survey (looked up in the map's namespace, `@` references included) is
+  an error at the item.
+- Surveys are looked up in the namespace their name belongs to (the parent survey, or the same one for
+  `-namespace off`), so a survey listed in a map is not reported.
+- The `.m` and `.s` endings only choose the wording (`unknown-map-reference`, `unknown-map-scrap-reference`). Every
+  other missing name gets the neutral `unknown-map-item-reference` and does not count as map or scrap content, so it
+  cannot also cause the mixed map and scrap warning.
+- `.m`/`.s` is one naming scheme. Other schemes (for example `<survey>M...` maps and `<survey>S...` scraps) could
+  choose the wording too, but none is configured yet, and the error does not depend on it.
+- A map item naming a point, line, or area `-id` is reported with the same `does not exist` wording. Therion
+  rejects it too, but as `invalid map object`.
+- Tests: `ProjectStructureIndexQTest::reportsMapItemsThatDoNotExistWhateverTheirName`.
+- Documentation: `SPECIFICATION.md` validation list, the four manuals, `docs/THERION_COMPATIBILITY.md`,
+  translations for the new messages.
+
+## V6d - Map Content Checks Therion Makes
+
+Goal: report the other map errors Therion stops on, so a project the Validation panel passes also passes Therion's
+map processing.
+
+Group 1 (checks 1, 3, 4, 9, 10) done (2026-10-23): item and preview syntax in `TherionMapItemRules.cpp`, the rest
+in `scanMapReferences`. Group 2 (checks 5 and 2) done (2026-10-23) in `ProjectMapCompositionCheck.cpp`, with
+projection reading and identity shared with V6b in `TherionProjectionRules.cpp` (which also makes V6b read `-proj`).
+Each message checked against Therion 6.4.0. Therion reports a loop of two or more maps as `recursive map reference`
+without a line, and a map that lists itself as `map cannot contain only previews`; the validator reports both as a
+recursive map reference at the item. Group 3 (checks 6, 7, 8) done (2026-10-23) in the same walk. Therion reads
+a shift on the first scrap of a map but rejects it on any later scrap, even `[0 0 m] none`, and the validator
+follows that. A preview that is missing gets the V6c `does not exist` finding; one naming a scrap, survey, or
+drawing object gets `preview-not-map`.
+
+Therion checks every map in the files it reads, used or not, in
+`thdb2d::process_map_references` and `thdb2d::postprocess_map_references` (`src/therion-core/thdb2d.cxx`), and the
+item syntax in `thmap::parse_item` and `thmap::parse_preview` (`thmap.cxx`). Each check below is a fatal error in
+Therion, so by the V5 policy each is an error here. Therion stops at the first one; the validator reports all of
+them.
+
+| # | Therion error | Cause | Validator now |
+| --- | --- | --- | --- |
+| 1 | `not a scrap reference`, `not a map reference` | Scraps mixed with maps or surveys in one map. The first item decides which kind the map holds. | Warning, and surveys are not counted |
+| 2 | `incompatible scrap projection`, `incompatible map projection` | Items of different projections in one map, or items that do not match the map's own `-projection` | Not checked |
+| 3 | `invalid map object` | A point, line, or area `-id` (anything but a map, scrap, or survey) listed in a map | Reported as `does not exist` (V6c) |
+| 4 | `empty map not allowed`, `map cannot contain only previews` | A map with no items, or only `preview` items | Not checked |
+| 5 | `recursive map reference` | A map that contains itself, directly or through child maps | Not checked |
+| 6 | `shift is not allowed for scrap` | A scrap item with `[x y units] above/below`; Therion reads the shift only with `maps-offset` on, its default | Not checked |
+| 7 | `no projection for survey`, `unsupported projection for survey` | A survey item in a map without `-projection`, or with `none` | Not checked |
+| 8 | `object does not exist`, `not a map reference`, `incompatible map projection` for `preview` | A `preview` item that is missing, is not a map, or has another projection | Missing previews not reported |
+| 9 | `invalid map item`, `unsupported preview type` | An item line with 2 or more than 3 values, or a shift or preview type other than `above`/`below` | Not checked |
+| 10 | `invalid survey reference` | `map -survey` naming something that is not a survey | Not checked |
+
+How:
+
+- Projections compare as Therion compares them, by type, `:index`, and the elevation angle as written
+  (`thdb2d::parse_projection`), so `[elevation 315]` and `[elevation 315.0]` are different projections, as in
+  Therion. A scrap without `-projection` is `plan`. A child map's projection is the projection of its content,
+  worked out through its own child maps (the same walk finds recursion, check 5). A survey item takes the map's
+  `-projection`. Reuse `scrapProjection` from `TherionRepeatedStationPoints.cpp` by moving it to a shared core rule
+  rather than copying it.
+- `ProjectStructureIndex.cpp` is already over 2000 lines, so the per-map checks go in a new focused core file (for
+  example `TherionMapCompositionRules`), called from `scanMapReferences`, which keeps resolving names.
+- A check is skipped when an item it needs did not resolve uniquely (missing or ambiguous), so one mistake gives one
+  finding. Check 3 replaces the V6c wording for a resolved point, line, or area.
+- Check 6 is reported unless the target config sets `maps-offset off`.
+- Each check gets its own finding code, a translated title and message close to Therion's wording, and a Structure
+  row where the Structure view already shows map problems.
+- Tests: one QTest per check in `ProjectStructureIndexQTest`, plus a map Therion accepts that mixes nothing,
+  previews a compatible map, and lists a survey with `-projection plan` (no findings). Each message checked against
+  Therion 6.4.0 on small made-up projects.
+- Documentation: `SPECIFICATION.md` (validation list, and the Structure warning row for mixed content),
+  `docs/THERION_COMPATIBILITY.md`, the four manuals, cs/fr/sk translations, WORKLOG.
+
+Approved (2026-10-23): check 1 makes mixed content an error instead of a warning, so
+`tests/ProjectValidationScannerTest.cpp` now expects an error (Therion's `not a scrap reference` and `not a map
+reference`). The ambiguous-reference fixture in `tests/ProjectStructureIndexTest.cpp` has two empty maps, which now
+also give two empty-map errors (Therion's `empty map not allowed`).
+
+Order: 1, 3, 4, 9 and 10 are small and go first; then 5 and 2 (they share the projection walk); then 6, 7 and 8.
+One commit per group, each with its tests and documentation.
+
 ## V7 (potential) - Validate Each Drawing Against The Config That Reads It
 
 Potential, not scheduled. When another config in the project folder reads a drawing (for example a per-survey
@@ -440,6 +532,8 @@ WORKLOG backlog item "Compiler-confirmed project-index comparison". Revisit afte
 | V5b | Drawing object IDs unique in the survey, not the scrap | |
 | V6 | Code blocks highlighted by their own rules (TeX and MetaPost) | |
 | V6b | Station points repeated in a drawing | |
+| V6c | Map items that do not exist, whatever their name | |
+| V6d | Map content checks Therion makes (mixed content, projections, empty and recursive maps, previews) | |
 | V7 (p) | Validate each drawing against the config that reads it | |
 | V8 (p) | Therion referee test | |
 

@@ -148,6 +148,8 @@ set(THERION_CORE_SOURCES
     src/core/ProjectJoinRules.h
     src/core/ProjectStructureIndex.cpp
     src/core/ProjectStructureIndex.h
+    src/core/ProjectMapCompositionCheck.cpp
+    src/core/ProjectMapCompositionCheck.h
     src/core/TherionStationNameRules.cpp
     src/core/TherionStationNameRules.h
     src/core/TherionStationPositionExport.cpp
@@ -156,6 +158,10 @@ set(THERION_CORE_SOURCES
     src/core/TherionCodeBlockRules.h
     src/core/TherionRepeatedStationPoints.cpp
     src/core/TherionRepeatedStationPoints.h
+    src/core/TherionMapItemRules.cpp
+    src/core/TherionMapItemRules.h
+    src/core/TherionProjectionRules.cpp
+    src/core/TherionProjectionRules.h
     src/core/TherionDocumentParser.cpp
     src/core/TherionDocumentParser.h
     src/core/SessionStore.cpp

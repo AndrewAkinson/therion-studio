@@ -1,10 +1,14 @@
 #include "ProjectStructureIndex.h"
 
+#include "ProjectMapCompositionCheck.h"
+
 #include "DocumentFile.h"
 #include "ProjectEquateLinkScanner.h"
 #include "ProjectJoinRules.h"
 #include "TherionCommandLineModel.h"
 #include "TherionFileTypes.h"
+#include "TherionMapItemRules.h"
+#include "TherionProjectionRules.h"
 #include "TherionSourceLogicalDocument.h"
 #include "TherionSourceReferenceResolver.h"
 #include "TherionSourceSnapshotCache.h"
@@ -139,6 +143,7 @@ QString objectNameFromLine(const TherionParsedLine &parsedLine);
 QString normalizedStructureDirective(const QString &directive);
 bool projectIndexScanShouldCancel(const std::function<bool()> &shouldCancel);
 MapReferenceScanResult scanMapReferences(const QVector<ProjectStructureEntry> &entries,
+                                         bool mapsOffset,
                                          ParsedFileCache *cache,
                                          const QHash<QString, QString> &inMemoryFileContentsByPath,
                                          const std::function<bool()> &shouldCancel);
@@ -717,60 +722,27 @@ void appendStationReferenceDiagnosticsForRange(QVector<ProjectIndexDiagnostic> *
                                  referenceName);
 }
 
-QString mapCompositionReferenceToken(const TherionParsedLine &parsedLine)
+// A line in a map body Therion reads as an item or a preview; `break` only starts a new level.
+bool isMapItemLine(const TherionParsedLine &parsedLine)
 {
-    // Preview links describe spatial context, not map ownership, and commonly form cycles.
-    if (parsedLine.directive == QStringLiteral("break")
-        || parsedLine.directive == QStringLiteral("preview")) {
-        return QString();
-    }
-
-    const QStringList &tokens = parsedLine.tokens;
-    if (tokens.isEmpty()) {
-        return QString();
-    }
-
-    const QString token = tokens.first().trimmed();
-    if (token.isEmpty() || token.startsWith(QLatin1Char('-'))) {
-        return QString();
-    }
-
-    if (tokens.size() == 1) {
-        return token;
-    }
-
-    const QString previewMode = tokens.last().toLower();
-    if (tokens.size() < 3
-        || (previewMode != QStringLiteral("above")
-            && previewMode != QStringLiteral("below")
-            && previewMode != QStringLiteral("none"))) {
-        return QString();
-    }
-
-    const QString firstOffsetToken = tokens.value(1).trimmed();
-    const QString lastOffsetToken = tokens.value(tokens.size() - 2).trimmed();
-    if (!firstOffsetToken.startsWith(QLatin1Char('['))
-        || !lastOffsetToken.endsWith(QLatin1Char(']'))) {
-        return QString();
-    }
-
-    return token;
+    const QString firstValue = parsedLine.tokens.value(0).trimmed();
+    return !firstValue.isEmpty()
+        && !firstValue.startsWith(QLatin1Char('-'))
+        && parsedLine.directive != QStringLiteral("break");
 }
 
-QString mapPreviewReferenceToken(const TherionParsedLine &parsedLine)
+ProjectIndexDiagnosticKind mapItemSyntaxDiagnosticKind(TherionMapItemProblem problem)
 {
-    if (parsedLine.directive != QStringLiteral("preview")) {
-        return QString();
+    switch (problem) {
+    case TherionMapItemProblem::InvalidShift:
+        return ProjectIndexDiagnosticKind::InvalidMapShift;
+    case TherionMapItemProblem::UnsupportedPreviewType:
+        return ProjectIndexDiagnosticKind::UnsupportedMapPreviewType;
+    case TherionMapItemProblem::None:
+    case TherionMapItemProblem::InvalidItem:
+        break;
     }
-
-    const QString previewMode = parsedLine.tokens.value(1).trimmed().toLower();
-    if (previewMode != QStringLiteral("above")
-        && previewMode != QStringLiteral("below")
-        && previewMode != QStringLiteral("none")) {
-        return QString();
-    }
-
-    return parsedLine.tokens.value(2).trimmed();
+    return ProjectIndexDiagnosticKind::InvalidMapItem;
 }
 
 MapCompositionContentKind mapCompositionContentKind(const QString &referenceName)
@@ -810,6 +782,33 @@ void appendMapReferenceDiagnostic(QVector<ProjectIndexDiagnostic> *diagnostics,
     diagnostic.referencedName = referencedName;
     diagnostic.candidateCount = candidateCount;
     diagnostics->append(diagnostic);
+}
+
+// `map -survey` must name a survey, looked up from the survey the map is in.
+void appendMapSurveyOptionDiagnostic(QVector<ProjectIndexDiagnostic> *diagnostics,
+                                     const TherionSourceLogicalCommand &mapCommand,
+                                     const ProjectStructureEntry &mapEntry,
+                                     const QString &sourceFile,
+                                     const ReferenceKeyIndex &surveyKeysByName)
+{
+    for (const TherionSourceLogicalOptionEntryRange &optionEntry : mapCommand.optionEntryRanges) {
+        if (normalizedCommandOptionName(optionEntry.key) != QStringLiteral("survey")
+            || optionEntry.valueRanges.isEmpty()) {
+            continue;
+        }
+        const TherionSourceLogicalArgumentRange &surveyRange = optionEntry.valueRanges.constFirst();
+        if (resolveReferenceKey(surveyKeysByName, surveyRange.text, mapEntry.namespacePath).state
+            == ReferenceResolutionState::Missing) {
+            appendMapReferenceDiagnostic(diagnostics,
+                                         ProjectIndexDiagnosticKind::InvalidMapSurveyReference,
+                                         mapEntry,
+                                         sourceFile,
+                                         surveyRange.physicalRange.lineNumber,
+                                         surveyRange.physicalRange.columnNumber,
+                                         surveyRange.physicalRange.columnLength,
+                                         surveyRange.text);
+        }
+    }
 }
 
 void appendProjectIndexDiagnostic(QVector<ProjectIndexDiagnostic> *diagnostics,
@@ -1453,6 +1452,23 @@ std::optional<QString> duplicateIdentityNamespacePath(const ProjectStructureEntr
     return std::nullopt;
 }
 
+// Surveys keyed by the namespace their name lives in, so a map item can name a survey as Therion allows.
+ReferenceKeyIndex surveyKeysByReferenceName(const QVector<ProjectStructureEntry> &entries)
+{
+    ReferenceKeyIndex surveyKeys;
+    for (const ProjectStructureEntry &entry : entries) {
+        if (entry.kind != ProjectStructureEntryKind::Survey || entry.name.trimmed().isEmpty()) {
+            continue;
+        }
+
+        const QString lookupKey =
+            namespacedReferenceLookupKey(entry.name, parentNamespacePathForDuplicateIdentity(entry));
+        surveyKeys.keysByNameAndNamespace[lookupKey].append(ProjectStructureIndex::structureEntryNodeKey(entry));
+    }
+
+    return surveyKeys;
+}
+
 std::optional<TherionSourceLogicalArgumentRange> commandDuplicateIdentityRange(
     const TherionSourceLogicalCommand &command,
     ProjectStructureEntryKind kind)
@@ -1665,7 +1681,11 @@ ProjectIndexSnapshot scanProjectIndexFromFilePaths(const QString &projectRootPat
         return cancelSnapshot();
     }
 
+    const bool mapsOffset = snapshot.rootConfigPath.isEmpty()
+        || therionConfigUsesMapsOffset(
+            logicalDocumentForFile(snapshot.rootConfigPath, &cache, inMemoryFileContentsByPath));
     const MapReferenceScanResult mapReferenceScan = scanMapReferences(snapshot.entries,
+                                                                      mapsOffset,
                                                                       &cache,
                                                                       inMemoryFileContentsByPath,
                                                                       shouldCancel);
@@ -1745,7 +1765,90 @@ ProjectIndexSnapshot scanProjectIndexFromFilePaths(const QString &projectRootPat
     return snapshot;
 }
 
+QHash<int, TherionSourceLogicalCommand> logicalCommandsByStartLine(const TherionSourceLogicalDocument &logicalDocument)
+{
+    QHash<int, TherionSourceLogicalCommand> commandsByStartLine;
+    for (const TherionSourceLogicalCommand &command : logicalDocument.commands()) {
+        commandsByStartLine.insert(command.startLineNumber, command);
+    }
+    return commandsByStartLine;
+}
+
+// Points, lines and areas by their `-id`, read from the source because an entry without one is named by its type.
+ReferenceKeyIndex drawingObjectIdKeysByReferenceName(const QVector<ProjectStructureEntry> &entries,
+                                                     ParsedFileCache *cache,
+                                                     const QHash<QString, QString> &inMemoryFileContentsByPath)
+{
+    QHash<QString, QVector<ProjectStructureEntry>> entriesByFile;
+    for (const ProjectStructureEntry &entry : entries) {
+        if (structureEntryUsesObjectIdOption(entry.kind) && !entry.sourceFile.isEmpty() && entry.lineNumber > 0) {
+            entriesByFile[normalizedFilePathKey(entry.sourceFile)].append(entry);
+        }
+    }
+
+    ReferenceKeyIndex objectKeys;
+    for (auto fileIt = entriesByFile.constBegin(); fileIt != entriesByFile.constEnd(); ++fileIt) {
+        const TherionSourceLogicalDocument &logicalDocument =
+            logicalDocumentForFile(fileIt.key(), cache, inMemoryFileContentsByPath);
+        const QHash<int, TherionSourceLogicalCommand> commandsByStartLine =
+            logicalCommandsByStartLine(logicalDocument);
+        for (const ProjectStructureEntry &entry : fileIt.value()) {
+            const auto commandIt = commandsByStartLine.constFind(entry.lineNumber);
+            if (commandIt == commandsByStartLine.constEnd()) {
+                continue;
+            }
+            const std::optional<TherionSourceLogicalArgumentRange> idRange =
+                commandDuplicateIdentityRange(commandIt.value(), entry.kind);
+            if (!idRange.has_value() || idRange->text.trimmed().isEmpty()) {
+                continue;
+            }
+            objectKeys.keysByNameAndNamespace[namespacedReferenceLookupKey(idRange->text, entry.namespacePath)]
+                .append(ProjectStructureIndex::structureEntryNodeKey(entry));
+        }
+    }
+    return objectKeys;
+}
+
+// The written projection of each scrap a map lists.
+QHash<QString, QString> scrapProjectionsByKey(const QVector<ProjectStructureEntry> &entries,
+                                              const QHash<QString, ProjectMapComposition> &compositionsByMapKey,
+                                              ParsedFileCache *cache,
+                                              const QHash<QString, QString> &inMemoryFileContentsByPath)
+{
+    QSet<QString> listedScrapKeys;
+    for (const ProjectMapComposition &composition : compositionsByMapKey) {
+        for (const ProjectMapCompositionItem &item : composition.items) {
+            if (item.kind == ProjectMapCompositionItemKind::Scrap) {
+                listedScrapKeys.insert(item.key);
+            }
+        }
+    }
+
+    QHash<QString, QVector<ProjectStructureEntry>> scrapsByFile;
+    for (const ProjectStructureEntry &entry : entries) {
+        if (entry.kind == ProjectStructureEntryKind::Scrap
+            && listedScrapKeys.contains(ProjectStructureIndex::structureEntryNodeKey(entry))) {
+            scrapsByFile[normalizedFilePathKey(entry.sourceFile)].append(entry);
+        }
+    }
+
+    QHash<QString, QString> projectionsByKey;
+    for (auto fileIt = scrapsByFile.constBegin(); fileIt != scrapsByFile.constEnd(); ++fileIt) {
+        const QHash<int, TherionSourceLogicalCommand> commandsByStartLine =
+            logicalCommandsByStartLine(logicalDocumentForFile(fileIt.key(), cache, inMemoryFileContentsByPath));
+        for (const ProjectStructureEntry &entry : fileIt.value()) {
+            const auto commandIt = commandsByStartLine.constFind(entry.lineNumber);
+            if (commandIt != commandsByStartLine.constEnd()) {
+                projectionsByKey.insert(ProjectStructureIndex::structureEntryNodeKey(entry),
+                                        therionScrapProjection(commandIt.value()));
+            }
+        }
+    }
+    return projectionsByKey;
+}
+
 MapReferenceScanResult scanMapReferences(const QVector<ProjectStructureEntry> &entries,
+                                         bool mapsOffset,
                                          ParsedFileCache *cache,
                                          const QHash<QString, QString> &inMemoryFileContentsByPath,
                                          const std::function<bool()> &shouldCancel)
@@ -1754,6 +1857,17 @@ MapReferenceScanResult scanMapReferences(const QVector<ProjectStructureEntry> &e
 
     const ReferenceKeyIndex mapKeysByName = entryKeysByReferenceName(entries, ProjectStructureEntryKind::Map);
     const ReferenceKeyIndex scrapKeysByName = entryKeysByReferenceName(entries, ProjectStructureEntryKind::Scrap);
+    const ReferenceKeyIndex surveyKeysByName = surveyKeysByReferenceName(entries);
+    // Only needed for a map item that is not a map, scrap or survey, so read on first use.
+    std::optional<ReferenceKeyIndex> drawingObjectKeysByName;
+    auto drawingObjectKeys = [&]() -> const ReferenceKeyIndex & {
+        if (!drawingObjectKeysByName.has_value()) {
+            drawingObjectKeysByName =
+                drawingObjectIdKeysByReferenceName(entries, cache, inMemoryFileContentsByPath);
+        }
+        return *drawingObjectKeysByName;
+    };
+    QHash<QString, ProjectMapComposition> compositionsByMapKey;
 
     QHash<QString, QVector<ProjectStructureEntry>> mapsBySourceFile;
     for (const ProjectStructureEntry &entry : entries) {
@@ -1829,6 +1943,13 @@ MapReferenceScanResult scanMapReferences(const QVector<ProjectStructureEntry> &e
                 }
             };
 
+            int normalItemCount = 0;
+            int previewItemCount = 0;
+            const QString mapKey = ProjectStructureIndex::structureEntryNodeKey(mapEntry);
+            ProjectMapComposition composition;
+            composition.sourceObjectId = mapEntry.objectId;
+            composition.sourceFile = fileIt.key();
+            composition.projection = therionCommandProjection(commands.at(mapLineIndex));
             int mapDepth = 0;
             for (int index = mapLineIndex; index < commands.size(); ++index) {
                 if (projectIndexScanShouldCancel(shouldCancel)) {
@@ -1839,6 +1960,13 @@ MapReferenceScanResult scanMapReferences(const QVector<ProjectStructureEntry> &e
                 const QString directive = command.metadata.commandName;
 
                 if (directive == QStringLiteral("map")) {
+                    if (index == mapLineIndex) {
+                        appendMapSurveyOptionDiagnostic(&result.diagnostics,
+                                                        command,
+                                                        mapEntry,
+                                                        fileIt.key(),
+                                                        surveyKeysByName);
+                    }
                     ++mapDepth;
                     continue;
                 }
@@ -1849,33 +1977,90 @@ MapReferenceScanResult scanMapReferences(const QVector<ProjectStructureEntry> &e
                     }
                     continue;
                 }
-                if (mapDepth != 1) {
+                if (mapDepth != 1 || !isMapItemLine(parsedLine)) {
                     continue;
                 }
 
-                const QString previewReference = mapPreviewReferenceToken(parsedLine);
-                if (!previewReference.isEmpty()) {
+                const bool isPreview = parsedLine.directive == QStringLiteral("preview");
+                const TherionMapItemSyntax itemSyntax = isPreview
+                    ? therionMapPreviewSyntax(parsedLine.tokens)
+                    : therionMapItemSyntax(parsedLine.tokens, mapsOffset);
+                if (isPreview) {
+                    ++previewItemCount;
+                } else {
+                    ++normalItemCount;
+                }
+                if (itemSyntax.problem != TherionMapItemProblem::None) {
+                    const TherionSourcePhysicalRange problemRange =
+                        parsedLineTokenPhysicalRange(parsedLine, itemSyntax.problemValueIndex);
+                    appendMapReferenceDiagnostic(&result.diagnostics,
+                                                 mapItemSyntaxDiagnosticKind(itemSyntax.problem),
+                                                 mapEntry,
+                                                 fileIt.key(),
+                                                 parsedLine.lineNumber,
+                                                 problemRange.columnNumber,
+                                                 problemRange.columnLength,
+                                                 parsedLine.tokens.value(itemSyntax.problemValueIndex));
+                    continue;
+                }
+
+                if (isPreview) {
+                    const QString &previewName = itemSyntax.name;
+                    const TherionSourcePhysicalRange previewRange = parsedLineTokenPhysicalRange(parsedLine, 2);
                     const ReferenceResolution previewResolution = resolveReferenceKey(mapKeysByName,
-                                                                                      previewReference,
+                                                                                      previewName,
                                                                                       mapEntry.namespacePath);
                     if (previewResolution.state == ReferenceResolutionState::Unique) {
                         const QString owningMapKey = ProjectStructureIndex::structureEntryNodeKey(mapEntry);
                         if (previewResolution.key != owningMapKey) {
                             previewReferences.insert(previewResolution.key);
+                            composition.previews.append({ProjectMapCompositionItemKind::Map,
+                                                         previewResolution.key,
+                                                         previewName,
+                                                         parsedLine.lineNumber,
+                                                         previewRange.columnNumber,
+                                                         previewRange.columnLength});
                         }
                     }
+                    if (previewResolution.state != ReferenceResolutionState::Missing) {
+                        continue;
+                    }
+                    // Therion rejects a preview that is not a map, and one that does not exist.
+                    const bool namesOtherObject =
+                        resolveReferenceKey(scrapKeysByName, previewName, mapEntry.namespacePath).state
+                            != ReferenceResolutionState::Missing
+                        || resolveReferenceKey(surveyKeysByName, previewName, mapEntry.namespacePath).state
+                            != ReferenceResolutionState::Missing
+                        || resolveReferenceKey(drawingObjectKeys(), previewName, mapEntry.namespacePath).state
+                            != ReferenceResolutionState::Missing;
+                    appendMapReferenceDiagnostic(&result.diagnostics,
+                                                 namesOtherObject ? ProjectIndexDiagnosticKind::PreviewNotMap
+                                                                  : ProjectIndexDiagnosticKind::UnknownMapItemReference,
+                                                 mapEntry,
+                                                 fileIt.key(),
+                                                 parsedLine.lineNumber,
+                                                 previewRange.columnNumber,
+                                                 previewRange.columnLength,
+                                                 previewName);
                     continue;
                 }
 
-                const QString candidate = mapCompositionReferenceToken(parsedLine);
-                if (candidate.isEmpty()) {
-                    continue;
-                }
+                const QString candidate = itemSyntax.name;
                 const TherionSourcePhysicalRange candidateRange = parsedLineTokenPhysicalRange(parsedLine, 0);
+                auto addCompositionItem = [&](ProjectMapCompositionItemKind kind, const QString &key) {
+                    composition.items.append({kind,
+                                              key,
+                                              candidate,
+                                              parsedLine.lineNumber,
+                                              candidateRange.columnNumber,
+                                              candidateRange.columnLength,
+                                              mapsOffset && parsedLine.tokens.size() == 3});
+                };
 
                 const ReferenceResolution childMapResolution = resolveReferenceKey(mapKeysByName, candidate, mapEntry.namespacePath);
                 if (childMapResolution.state == ReferenceResolutionState::Unique) {
                     registerContentKind(MapCompositionContentKind::Map, parsedLine, candidate);
+                    addCompositionItem(ProjectMapCompositionItemKind::Map, childMapResolution.key);
                     const QString owningMapKey = ProjectStructureIndex::structureEntryNodeKey(mapEntry);
                     if (childMapResolution.key != owningMapKey) {
                         childMapReferences.insert(childMapResolution.key);
@@ -1899,6 +2084,7 @@ MapReferenceScanResult scanMapReferences(const QVector<ProjectStructureEntry> &e
                 const ReferenceResolution scrapResolution = resolveReferenceKey(scrapKeysByName, candidate, mapEntry.namespacePath);
                 if (scrapResolution.state == ReferenceResolutionState::Unique) {
                     registerContentKind(MapCompositionContentKind::Scrap, parsedLine, candidate);
+                    addCompositionItem(ProjectMapCompositionItemKind::Scrap, scrapResolution.key);
                     scrapReferences.insert(scrapResolution.key);
                     continue;
                 }
@@ -1916,16 +2102,41 @@ MapReferenceScanResult scanMapReferences(const QVector<ProjectStructureEntry> &e
                     continue;
                 }
 
-                const MapCompositionContentKind unresolvedContentKind = mapCompositionContentKind(candidate);
-                if (unresolvedContentKind == MapCompositionContentKind::Unknown) {
+                // Therion treats a survey item as a map of its centreline.
+                const ReferenceResolution surveyResolution =
+                    resolveReferenceKey(surveyKeysByName, candidate, mapEntry.namespacePath);
+                if (surveyResolution.state != ReferenceResolutionState::Missing) {
+                    registerContentKind(MapCompositionContentKind::Map, parsedLine, candidate);
+                    if (surveyResolution.state == ReferenceResolutionState::Unique) {
+                        addCompositionItem(ProjectMapCompositionItemKind::Survey, surveyResolution.key);
+                    }
                     continue;
                 }
 
+                if (resolveReferenceKey(drawingObjectKeys(), candidate, mapEntry.namespacePath).state
+                    != ReferenceResolutionState::Missing) {
+                    appendMapReferenceDiagnostic(&result.diagnostics,
+                                                 ProjectIndexDiagnosticKind::InvalidMapObject,
+                                                 mapEntry,
+                                                 fileIt.key(),
+                                                 parsedLine.lineNumber,
+                                                 candidateRange.columnNumber,
+                                                 candidateRange.columnLength,
+                                                 candidate);
+                    continue;
+                }
+
+                // Therion rejects every missing map item; the .m/.s naming scheme only picks the wording.
+                const MapCompositionContentKind unresolvedContentKind = mapCompositionContentKind(candidate);
                 registerContentKind(unresolvedContentKind, parsedLine, candidate);
+                ProjectIndexDiagnosticKind unresolvedDiagnosticKind = ProjectIndexDiagnosticKind::UnknownMapItemReference;
+                if (unresolvedContentKind == MapCompositionContentKind::Map) {
+                    unresolvedDiagnosticKind = ProjectIndexDiagnosticKind::UnknownMapReference;
+                } else if (unresolvedContentKind == MapCompositionContentKind::Scrap) {
+                    unresolvedDiagnosticKind = ProjectIndexDiagnosticKind::UnknownMapScrapReference;
+                }
                 appendMapReferenceDiagnostic(&result.diagnostics,
-                                             unresolvedContentKind == MapCompositionContentKind::Map
-                                                 ? ProjectIndexDiagnosticKind::UnknownMapReference
-                                                 : ProjectIndexDiagnosticKind::UnknownMapScrapReference,
+                                             unresolvedDiagnosticKind,
                                              mapEntry,
                                              fileIt.key(),
                                              parsedLine.lineNumber,
@@ -1934,6 +2145,20 @@ MapReferenceScanResult scanMapReferences(const QVector<ProjectStructureEntry> &e
                                              candidate);
             }
 
+            compositionsByMapKey.insert(mapKey, composition);
+            if (normalItemCount == 0) {
+                const TherionParsedLine &mapLine = commands.at(mapLineIndex).parsed;
+                const TherionSourcePhysicalRange mapNameRange = parsedLineTokenPhysicalRange(mapLine, 1);
+                appendMapReferenceDiagnostic(&result.diagnostics,
+                                             previewItemCount == 0 ? ProjectIndexDiagnosticKind::EmptyMap
+                                                                   : ProjectIndexDiagnosticKind::MapWithOnlyPreviews,
+                                             mapEntry,
+                                             fileIt.key(),
+                                             mapLine.lineNumber,
+                                             mapNameRange.columnNumber,
+                                             mapNameRange.columnLength,
+                                             mapLine.tokens.value(1));
+            }
             if (!scrapReferences.isEmpty()) {
                 result.scrapReferencesByMapKey.insert(ProjectStructureIndex::structureEntryNodeKey(mapEntry), scrapReferences);
             }
@@ -1946,6 +2171,9 @@ MapReferenceScanResult scanMapReferences(const QVector<ProjectStructureEntry> &e
         }
     }
 
+    result.diagnostics += checkMapCompositionProjections(
+        compositionsByMapKey,
+        scrapProjectionsByKey(entries, compositionsByMapKey, cache, inMemoryFileContentsByPath));
     return result;
 }
 
@@ -2360,10 +2588,8 @@ QVector<ProjectIndexDiagnostic> scanDuplicateObjectIds(const QVector<ProjectStru
         }
         const TherionSourceLogicalDocument &logicalDocument =
             logicalDocumentForFile(fileKey, cache, inMemoryFileContentsByPath);
-        QHash<int, TherionSourceLogicalCommand> commandsByStartLine;
-        for (const TherionSourceLogicalCommand &command : logicalDocument.commands()) {
-            commandsByStartLine.insert(command.startLineNumber, command);
-        }
+        const QHash<int, TherionSourceLogicalCommand> commandsByStartLine =
+            logicalCommandsByStartLine(logicalDocument);
 
         for (const ProjectStructureEntry &entry : entriesByFile.value(fileKey)) {
             if (projectIndexScanShouldCancel(shouldCancel)) {
