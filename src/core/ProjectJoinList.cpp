@@ -188,7 +188,7 @@ QVector<ProjectJoinGroup> projectJoinGroups(const ProjectIndexSnapshot &snapshot
                 }
                 ProjectJoinPair pair{joinSide(snapshot, first, projection, surveyScraps),
                                      joinSide(snapshot, second, projection, surveyScraps),
-                                     projection};
+                                     projection, {}, {}, {}, {}};
                 pair.linkKind = link.kind;
                 pair.joins = joinsBySurveyPair.value(namespacePairKey(first.namespacePath, second.namespacePath));
                 pair.connection = combinedConnection(pair.joins);
